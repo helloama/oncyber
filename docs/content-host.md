@@ -144,6 +144,31 @@ only a frame load; the optional bridge provides a stronger ready signal.
 WebGPU availability still depends on a secure context, browser, GPU, and the
 game's own fallback. No WebGPU-specific bridge is required.
 
+## Bringing a site that already exists
+
+These come from running an existing Next.js and three.js site, a set of
+browser games, through a local host (`pnpm dev:local`). Nothing here was
+registered in production. What it took on the site's side:
+
+-   **Listen before `load`.** Oncyber posts `init` at the frame's `load` event.
+    A listener added from a framework's mount effect can miss it, and then
+    `ready()` waits five seconds and gives up. Load `oncyber-content.js`, or
+    your own listener, from a script in the page's HTML.
+-   **Leave room for the host.** The header lies over about the top 76px of
+    the frame, and the two round controls over the bottom 64px, in the middle.
+    Keep your own buttons out of both, or letterbox the game between them. A
+    world to walk around can fill the frame, as native spaces do.
+-   **Expect `Origin: null` everywhere.** Fonts, JSON and models the page
+    fetches from its own site are cross-origin now and need
+    `Access-Control-Allow-Origin: *`. A WebSocket server that checks `Origin`
+    sees `null` too.
+-   **Nothing persists and nothing opens.** `localStorage` throws, so guard it
+    or keep state in memory. Links that open a new tab, downloads and the
+    clipboard do nothing, so hide them or expect them to fail quietly.
+-   **A framework's own dev server may refuse the frame.** `next dev` answers
+    403 to script requests from an opaque origin; test against a production
+    build.
+
 ## Verification
 
 From the Oncyber repository root:
