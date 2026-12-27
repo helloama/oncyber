@@ -373,12 +373,13 @@ The game's package.json names the site these talk to ("oncyber": { "site":
         const wanted = {
             triangles: number("triangles"),
             seenFrom: number("seen-from"),
+            bake: number("bake"),
             height: number("height"),
             stand: flags.stand === true,
         };
         if (!Object.values(wanted).some(Boolean))
             throw new UsageError(
-                "oncyber fit needs something to do: --seen-from, --triangles, --height or --stand",
+                "oncyber fit needs something to do: --seen-from, --triangles, --bake, --height or --stand",
                 "fit"
             );
         try {

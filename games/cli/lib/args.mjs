@@ -92,13 +92,14 @@ export const COMMANDS = {
         more: "shapes",
     },
     fit: {
-        usage: "fit <file.glb> --out <file.glb> [--seen-from <metres>] [--triangles <count>] [--height <metres>] [--stand]",
+        usage: "fit <file.glb> --out <file.glb> [--seen-from <metres>] [--triangles <count>] [--bake <pixels>] [--height <metres>] [--stand]",
         about: "Makes a model from elsewhere (a sculpture, a scan, a generated model) fit a game: fewer triangles, a size in metres, its origin under its middle. Writes a new file and leaves the original alone. With --seen-from it finds the count itself: as few triangles as look the same from there. Colours, textures, bones, expressions and a VRM's own data are kept. Look at the result: `npx oncyber look <file.glb>`.",
         min: 1,
         max: 1,
         flags: {
             out: true,
             "seen-from": true,
+            bake: true,
             triangles: true,
             height: true,
             stand: false,
@@ -109,6 +110,7 @@ export const COMMANDS = {
                 "as few triangles as look the same from this many metres, on a phone held up. 2 for what people walk up to, 10 for what they pass",
             triangles:
                 "the most it may draw. A phone's whole frame carries 100,000: a thing seen up close can take 5,000 to 10,000, a prop 500 to 2,000",
+            bake: "paint its colours and its fine shape into new pictures of this many pixels a side, so far fewer triangles look the same: 1024, or 2048 for something large",
             height: "how tall it is, in metres",
             stand: "on the ground, its origin under its middle",
         },
@@ -368,6 +370,7 @@ const VALUE = {
     out: "file.glb",
     "seen-from": "metres",
     triangles: "count",
+    bake: "pixels",
     height: "metres",
     paper: "light|dark",
 };
@@ -520,7 +523,8 @@ export const HELP = `oncyber: build a game for Oncyber
                                      (a module's export, or a .glb / .vrm)
   oncyber fit <file.glb> --out <to>  a model from elsewhere made to fit a game:
                                      --seen-from <metres> finds the triangles it
-                                     needs; or --triangles, --height, --stand
+                                     needs; or --triangles, --height, --stand;
+                                     --bake 1024 needs far fewer
   oncyber login                      sign in: opens a link to approve and waits
                                      (the link works on any device, for a day;
                                      run again to pick the wait back up)

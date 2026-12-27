@@ -371,6 +371,124 @@ test("--seen-from finds the count: fewer from further away", async () => {
     assert.ok(both.after <= 300);
 });
 
+/** A picture in a fitted file, decoded. */
+async function pictures(bytes) {
+    const { PNG } = await import("pngjs");
+    const root = (await io.readBinary(bytes)).getRoot();
+    const [material] = root.listMaterials();
+    const read = (texture) =>
+        texture && PNG.sync.read(Buffer.from(texture.getImage()));
+    return {
+        root,
+        material,
+        colour: read(material.getBaseColorTexture()),
+        normal: read(material.getNormalTexture()),
+    };
+}
+
+/** The picture's value where a point of the surface is drawn. */
+function pictured(primitive, image, t) {
+    const index = primitive.getIndices().getArray();
+    const at = [0, 0, 0];
+    const uv = [0, 0];
+    for (let c = 0; c < 3; c++) {
+        const vertex = index[t * 3 + c];
+        primitive
+            .getAttribute("POSITION")
+            .getElement(vertex, [])
+            .forEach((value, i) => (at[i] += value / 3));
+        primitive
+            .getAttribute("TEXCOORD_0")
+            .getElement(vertex, [])
+            .forEach((value, i) => (uv[i] += value / 3));
+    }
+    const x = Math.floor(uv[0] * image.width);
+    const y = Math.floor(uv[1] * image.height);
+    return { at, value: image.data.subarray((y * image.width + x) * 4) };
+}
+
+test("--bake paints what the triangles no longer hold", async () => {
+    const doc = new Document();
+    doc.createScene().addChild(
+        doc.createNode("ball").setMesh(ball(doc, { rings: 96 }))
+    );
+    const result = await fitModel(await glb(doc), {
+        triangles: 300,
+        bake: 256,
+    });
+    assert.ok(result.after <= 300 && result.after > 200, `${result.after}`);
+    const { root, colour, normal } = await pictures(result.bytes);
+    assert.equal(colour.width, 256);
+    const [primitive] = root.listMeshes()[0].listPrimitives();
+    assert.equal(primitive.getAttribute("COLOR_0"), null);
+    assert.ok(primitive.getAttribute("TANGENT"));
+    // Red above, blue below, exactly where the ball had them.
+    let looked = 0;
+    for (let t = 0; t < result.after; t++) {
+        const { at, value } = pictured(primitive, colour, t);
+        if (Math.abs(at[1]) < 0.08) continue;
+        looked++;
+        const [r, , b] = value;
+        assert.ok(at[1] > 0 ? r > 250 && b < 5 : b > 250 && r < 5, `${at}`);
+    }
+    assert.ok(looked > 100);
+    // The normal picture bends the flat triangles round again.
+    assert.ok(normal.data.some((v, i) => i % 4 === 0 && v > 140));
+});
+
+test("--bake makes one material of many, and keeps bones", async () => {
+    const doc = new Document();
+    const mesh = ball(doc, { skin: true });
+    const [first] = mesh.listPrimitives();
+    for (const name of ["one", "two"])
+        mesh.addPrimitive(
+            first
+                .clone()
+                .setAttribute("COLOR_0", null)
+                .setMaterial(doc.createMaterial(name).setRoughnessFactor(0.25))
+        );
+    const glass = first
+        .clone()
+        .setMaterial(
+            doc.createMaterial("glass").setAlphaMode("BLEND").setAlpha(0.5)
+        );
+    mesh.addPrimitive(glass);
+    const node = doc.createNode("body").setMesh(mesh);
+    const bone = doc.createNode("hips");
+    const head = doc.createNode("head");
+    bone.addChild(head);
+    node.setSkin(doc.createSkin().addJoint(bone).addJoint(head));
+    doc.createScene().addChild(node).addChild(bone);
+    const { bytes, kept } = await fitModel(await glb(doc), {
+        seenFrom: 5,
+        bake: 256,
+    });
+    const { root } = await pictures(bytes);
+    const names = root.listMaterials().map((one) => one.getName());
+    assert.deepEqual(names.sort(), ["baked", "glass"]);
+    const [one, see, ...none] = root.listMeshes()[0].listPrimitives();
+    assert.equal(none.length, 0);
+    assert.equal(kept, see.getIndices().getCount() / 3);
+    assert.equal(
+        one.getAttribute("JOINTS_0").getCount(),
+        one.getAttribute("POSITION").getCount()
+    );
+    assert.equal(one.listTargets().length, see.listTargets().length);
+    assert.equal(root.listSkins().length, 1);
+});
+
+test("--bake says what it can't do", async () => {
+    const doc = new Document();
+    doc.createScene().addChild(doc.createNode().setMesh(ball(doc, {})));
+    const bytes = await glb(doc);
+    await assert.rejects(fitModel(bytes, { bake: 300 }), /256, 512, 1024/);
+    const avatar = withJson(bytes, (json) => {
+        json.extensionsUsed = ["VRMC_vrm"];
+        json.extensions = { VRMC_vrm: {} };
+    });
+    await assert.rejects(fitModel(avatar, { bake: 256 }), /it is an avatar/);
+});
+
 test("the build warns of a model heavier than a phone's frame", async () => {
     assert.equal(PHONE_TRIANGLES, SCENE_BUDGETS.phoneTriangles);
     const folder = mkdtempSync(join(tmpdir(), "oncyber-fit-"));

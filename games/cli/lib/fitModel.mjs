@@ -122,7 +122,7 @@ const times = (a, b) =>
     });
 
 /** An accessor's values as floats, whatever they are stored as. */
-function floats(accessor) {
+export function floats(accessor) {
     const size = accessor.getElementSize();
     const out = new Float32Array(accessor.getCount() * size);
     const element = [];
@@ -286,7 +286,7 @@ const perVertex = (primitive) => [
  * everything that is placed once, by the same bones or the same matrix. A
  * mesh placed several times is a group of its own.
  */
-function groupsOf(root, core) {
+export function groupsOf(root, core) {
     const places = new Map();
     for (const node of root.listNodes()) {
         const mesh = node.getMesh();
@@ -414,7 +414,7 @@ function simplifiable({ primitives, copies, scale }, simplifier) {
 }
 
 /** All groups at one error. */
-function simplify(parts, error) {
+export function simplify(parts, error) {
     const results = parts.map((part) => part.at(error));
     const triangles = results.reduce(
         (sum, one, i) => sum + (one.indices.length / 3) * parts[i].copies,
@@ -424,7 +424,7 @@ function simplify(parts, error) {
 }
 
 /** The gentlest that draws at most `budget` triangles, or the nearest. */
-function toBudget(parts, budget) {
+export function toBudget(parts, budget) {
     const largest = Math.max(...parts.map((part) => part.metres));
     let best = simplify(parts, largest);
     if (best.triangles > budget) return best;
@@ -639,6 +639,43 @@ function putBack(part, result, jsonOf, file) {
     });
 }
 
+/** A side a baked picture can have: phones want powers of two. */
+const isSide = (side) =>
+    side >= 64 && side <= 4096 && Number.isInteger(Math.log2(side));
+
+/** `fitModel` for a model whose detail goes into pictures. */
+async function fitBaked(bytes, { triangles, seenFrom, bake }, size) {
+    const [{ core, extensions, meshopt }, { prune }, { bakeModel }] =
+        await Promise.all([
+            tools(),
+            import("@gltf-transform/functions"),
+            import("./bakeModel.mjs"),
+        ]);
+    const io = new core.NodeIO()
+        .setLogger(new core.Logger(core.Logger.Verbosity.SILENT))
+        .registerExtensions(extensions.ALL_EXTENSIONS)
+        .registerDependencies({ "meshopt.decoder": meshopt.MeshoptDecoder });
+    const document = await io.readBinary(bytes);
+    document.setLogger(new core.Logger(core.Logger.Verbosity.SILENT));
+    const result = await bakeModel(
+        document,
+        {
+            side: bake,
+            triangles,
+            error:
+                seenFrom === undefined
+                    ? undefined
+                    : seenFrom * UNSEEN_AT_A_METRE,
+        },
+        core,
+        meshopt
+    );
+    // Nothing reads the old pictures any more. Empty nodes may be places a
+    // game looks for.
+    await document.transform(prune({ keepLeaves: true, keepAttributes: true }));
+    return { ...result, size, bytes: await io.writeBinary(document) };
+}
+
 /** The scene under one node that sets its size and where it stands. */
 function placeScene(json, scene, was, { height, stand }) {
     let factor = 1;
@@ -665,15 +702,16 @@ function placeScene(json, scene, was, { height, stand }) {
  * Fit one model.
  *
  * @param {Uint8Array} bytes a .glb or .vrm
- * @param {{ triangles?: number, seenFrom?: number, height?: number,
- *   stand?: boolean }} wanted `triangles`: the most the whole file may
+ * @param {{ triangles?: number, seenFrom?: number, bake?: number,
+ *   height?: number, stand?: boolean }} wanted `triangles`: the most the whole file may
  *   draw. `seenFrom`: as few as look the same from this many metres.
+ *   `bake`: its look in new pictures of this many pixels a side.
  *   `height`: how tall it is, in metres. `stand`: its origin under its
  *   middle, on the ground.
  */
 export async function fitModel(
     bytes,
-    { triangles, seenFrom, height, stand } = {}
+    { triangles, seenFrom, bake, height, stand } = {}
 ) {
     const { json, bin } = readGlb(bytes);
     const uses = (name) => json.extensionsUsed?.includes(name);
@@ -687,6 +725,14 @@ export async function fitModel(
     if (placed && (uses("VRM") || uses("VRMC_vrm")))
         throw new FitProblem(
             "it is an avatar: its size is in its bones, so --height and --stand would bend how it moves. Leave them out"
+        );
+    if (bake !== undefined && !isSide(bake))
+        throw new FitProblem(
+            "a baked picture is 256, 512, 1024, 2048 or 4096 pixels a side"
+        );
+    if (bake !== undefined && (uses("VRM") || uses("VRMC_vrm")))
+        throw new FitProblem(
+            "it is an avatar: its expressions change its materials, so they can't become one. Leave --bake out"
         );
     const { core, extensions, meshopt } = await tools();
     const document = await new core.NodeIO()
@@ -703,6 +749,15 @@ export async function fitModel(
     const was = boundsOf(root.getDefaultScene() ?? root.listScenes()[0]);
     const factor = placed ? placeScene(json, scene, was, { height, stand }) : 1;
 
+    const size = was.max.map((value, axis) => (value - was.min[axis]) * factor);
+    const file = patch({ json, bin }, root);
+    if (bake !== undefined)
+        return fitBaked(
+            placed ? writeGlb(json, file.finish()) : bytes,
+            { triangles, seenFrom, bake },
+            size
+        );
+
     const groups = groupsOf(root, core);
     const drawn = (primitive) =>
         (primitive.getIndices()?.getCount() ??
@@ -714,7 +769,6 @@ export async function fitModel(
     );
     let after = before;
     let error = 0;
-    const file = patch({ json, bin }, root);
     if (seenFrom !== undefined || (triangles ?? Infinity) < before) {
         const parts = groups.map((group) =>
             simplifiable(
@@ -747,7 +801,7 @@ export async function fitModel(
         before,
         after,
         error,
-        size: was.max.map((value, axis) => (value - was.min[axis]) * factor),
+        size,
     };
 }
 
@@ -773,6 +827,10 @@ export function fitLines(result, { from, to, wanted }) {
             `  warning    ${whole(
                 wanted.triangles
             )} could not be reached: it is many separate pieces. Join them where it was made`
+        );
+    if (result.kept)
+        lines.push(
+            `  not baked  ${whole(result.kept)} triangles, they are see-through`
         );
     lines.push(`Look at it: npx oncyber look ${to}`);
     return lines;

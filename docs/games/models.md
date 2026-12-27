@@ -104,13 +104,20 @@ fit: art/statue.glb -> public/models/statue.glb
 -   `--triangles` is a budget instead, every copy the file places counted.
     With both, it is the most `--seen-from` may use. Below what it needs a
     face goes first, so look at the eyes and the mouth.
+-   `--bake 1024` paints its colours and its fine shape into two new
+    pictures (more where it has metal, roughness or glow), so the triangles
+    only hold the outline and far fewer look the same. All its solid
+    materials become one, and one draw call for each mesh. Use it for a
+    sculpture, a scan or anything painted by vertex colours. Not for an
+    avatar, and not for a model whose code changes its materials.
+    See-through parts stay as they were.
 -   `--height` is in metres. `--stand` puts it on the ground with its
     origin under its middle. Neither is for an avatar.
 -   Everything is simplified to the same error, so a small detail isn't
     melted to save a large plain wall. Normals, colours, texture
     coordinates, bones and expressions count towards it, and the line where
     two materials meet moves as one.
--   Only mesh data is written anew. Materials, images, animations, a
+-   Without `--bake`, only mesh data is written anew. Materials, images, animations, a
     VRM's own data and extensions the command doesn't know stay as they
     were.
 -   The original is never written over. Keep it outside `public/` (only
